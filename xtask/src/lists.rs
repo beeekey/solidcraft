@@ -124,22 +124,28 @@ pub fn canonical(text: &str) -> Result<String, String> {
 
 /// Fixed tables whose dimensions describe a standard or an algorithm, rather than a library.
 const FIXED_ARRAYS: &[(&str, &str)] = &[
-    ("crates/doc/src/component_color.rs", "PALETTE"),          // Fixed 24-step hue-wheel algorithm.
-    ("crates/doc/src/eval.rs", "ISO_COARSE"),                  // ISO metric coarse diameter/pitch pairs.
-    ("crates/doc/src/format.rs", "JSON_STEPS"),                // Frozen historical migrations; additions use format/pending.
-    ("crates/engine/src/cmd/features.rs", "TABLE"),            // ISO 273 metric bolt clearance-hole dimensions.
-    ("crates/engine/src/cmd/parts.rs", "BEARINGS"),            // Standard deep-groove ball bearing dimensions.
-    ("crates/engine/src/cmd/parts.rs", "HEX_BOLT"),            // ISO 4017 hex bolt dimensions.
-    ("crates/engine/src/cmd/parts.rs", "HEX_NUT"),             // ISO 4032 hex nut dimensions.
-    ("crates/engine/src/cmd/parts.rs", "METRIC"),              // Standard metric screw diameters and pitches.
-    ("crates/engine/src/cmd/parts.rs", "SHCS"),                // ISO 4762 socket-head cap screw dimensions.
-    ("crates/engine/src/cmd/parts.rs", "WASHER"),              // ISO 7089 plain washer dimensions.
-    ("crates/io/src/e57.rs", "CRC_TABLE"),                     // CRC-32C lookup table: one entry per byte value.
-    ("crates/ui-egui/src/dialogs_assembly.rs", "TYPES"),       // Joint types; TYPE_LABELS must stay the same length.
+    ("crates/analysis/src/fits.rs", "FINE_STEPS"), // ISO 286 finer diameter steps, which r and s follow above 50 mm.
+    ("crates/analysis/src/fits.rs", "LETTERS"),    // ISO 286 fundamental deviation letters.
+    ("crates/analysis/src/fits.rs", "PLAIN_STEPS"), // ISO 286 main diameter steps to 500 mm.
+    ("crates/analysis/src/fits.rs", "RAW_GRADES"), // ISO 286 IT grade tolerances per diameter step.
+    ("crates/analysis/src/fluid.rs", "C"),         // D3Q19 lattice velocity set, indexed by Q.
+    ("crates/analysis/src/fluid.rs", "W"),         // D3Q19 lattice weights, indexed by Q.
+    ("crates/doc/src/component_color.rs", "PALETTE"), // Fixed 24-step hue-wheel algorithm.
+    ("crates/doc/src/eval.rs", "ISO_COARSE"),      // ISO metric coarse diameter/pitch pairs.
+    ("crates/doc/src/format.rs", "JSON_STEPS"),    // Frozen historical migrations; additions use format/pending.
+    ("crates/engine/src/cmd/features.rs", "TABLE"), // ISO 273 metric bolt clearance-hole dimensions.
+    ("crates/engine/src/cmd/parts.rs", "BEARINGS"), // Standard deep-groove ball bearing dimensions.
+    ("crates/engine/src/cmd/parts.rs", "HEX_BOLT"), // ISO 4017 hex bolt dimensions.
+    ("crates/engine/src/cmd/parts.rs", "HEX_NUT"), // ISO 4032 hex nut dimensions.
+    ("crates/engine/src/cmd/parts.rs", "METRIC"),  // Standard metric screw diameters and pitches.
+    ("crates/engine/src/cmd/parts.rs", "SHCS"),    // ISO 4762 socket-head cap screw dimensions.
+    ("crates/engine/src/cmd/parts.rs", "WASHER"),  // ISO 7089 plain washer dimensions.
+    ("crates/io/src/e57.rs", "CRC_TABLE"),         // CRC-32C lookup table: one entry per byte value.
+    ("crates/ui-egui/src/dialogs_assembly.rs", "TYPES"), // Joint types; TYPE_LABELS must stay the same length.
     ("crates/ui-egui/src/dialogs_assembly.rs", "TYPE_LABELS"), // Labels for TYPES, index for index.
     ("crates/ui-egui/src/space_mouse_calibration.rs", "STEP_PROMPTS"), // Labels for the twelve fixed calibration motions.
     ("crates/ui-egui/src/space_mouse_calibration.rs", "TRACKBALL_PROMPTS"), // Trackball labels indexed by the same twelve motions.
-    ("crates/viewport/src/app_icon.rs", "FACES"),              // Fixed five-face application mark geometry.
+    ("crates/viewport/src/app_icon.rs", "FACES"),  // Fixed five-face application mark geometry.
 ];
 
 fn test_only(attrs: &[syn::Attribute]) -> bool {

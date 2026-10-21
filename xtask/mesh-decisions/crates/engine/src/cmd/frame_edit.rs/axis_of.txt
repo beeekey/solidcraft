@@ -1,0 +1,1 @@
+finds a frame member's axis by the display mesh
