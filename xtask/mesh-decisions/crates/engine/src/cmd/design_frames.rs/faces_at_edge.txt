@@ -1,0 +1,1 @@
+finds the two faces along a weld edge by the display mesh

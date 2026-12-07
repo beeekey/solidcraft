@@ -15,10 +15,11 @@
 //!   agent's arrive (through the app's request queue, answered between frames, so the agent
 //!   cursor can act it out first); fails if the answer came in fewer than `min_frames` frames
 //! - `{"call": "ui.view", "params": {…}}`: any other control request (`fail: true` expects an
-//!   error)
+//!   error; `"result": {"path.to.key": value}` checks the answer, numbers within 1e-6 relative
+//!   or `[value, tolerance]`)
 //! - `{"panel_fixture": {"enabled": true, "preset": "docks"}}`: explicit synthetic content
 //!   in the real workspace panel host; `{}` inspects and `{"enabled": false}` tears it down
-//! - `{"make_image": "pic.png"}`: a picture in the scenario's folder
+//! - `{"make_image": "pic.png"}`: a picture in the scenario's folder (`"square": true`: a dark square on a light ground)
 //! - `{"choose_file": "part.step"}`: the next Open picker returns that file of the scenario's
 //!   folder (Save pickers save there)
 //! - `{"shot": "name"}`: a screenshot when run in a window; headless, a render of the model
@@ -30,6 +31,7 @@
 //! - AT may also be `{"plane": "XY"}` (the middle of an origin plane's square), `{"axis": "Z"}`,
 //!   `{"dimension": "d1"}`, `{"handle": "arrow"}` (a manipulator handle: see [`publish_handle`]),
 //!   `{"browser": "Bodies"}` (a browser row by its label) or `{"chevron": "Bodies"}` (its fold arrow)
+//!   or `{"tab": "3DEEE"}` (a toolbar tab)
 //! - `{"autosave": true}`: autosave into the scenario's recovery folder; `{"restart": "crash" |
 //!   "close"}`: the app dies (or closes) and a new one starts on the same folders
 //! - `{"script": "examples/…/x.json"}`: run a command script through the engine; `"$DIR"` in a
@@ -463,7 +465,20 @@ impl Harness {
         self.widgets(text).into_iter().next()
     }
 
-    /// The widget showing `text` nearest the label `near` (the field in a label's row).
+    /// Every visible widget's label or value (a dialog's rows, buttons and fields).
+    pub fn widget_texts(&self) -> Vec<String> {
+        let Some(tree) = self.output.accesskit_update.as_ref() else { return Vec::new() };
+        tree.nodes
+            .iter()
+            .filter(|(_, n)| n.bounds().is_some_and(|b| b.x1 > b.x0 && b.y1 > b.y0))
+            .flat_map(|(_, n)| [n.label().map(str::to_string), n.value().map(str::to_string)])
+            .flatten()
+            .collect()
+    }
+
+    /// The widget showing `text` nearest the label `near` (the field in a label's row). A field
+    /// carries its row's label as its accessible name too, so the first match for `near` may be
+    /// the field itself: the label is the match with something showing `text` to its right.
     pub fn widget_near(&self, text: &str, near: &str) -> Option<[f64; 2]> {
         widget_near_centres(&self.output.accesskit_update.as_ref()?.nodes, text, near)
     }
@@ -586,225 +601,247 @@ impl Harness {
     #[allow(clippy::print_stderr)]
     pub fn step(&mut self, s: &Value) -> Result<(), String> {
         let flag = |k: &str| s.get(k).and_then(Value::as_bool).unwrap_or(false);
-        let res =
-            if let Some(params) = s.get("panel_fixture") {
-                self.call("ui.panel_fixture", params.clone())
-            } else if let Some(id) = s.get("start").and_then(Value::as_str) {
-                self.call("ui.start", json!({ "command": id }))
-            } else if let Some(k) = s.get("key").and_then(Value::as_str) {
-                {
-                    let mut params = json!({"key": k, "shift": flag("shift"), "cmd": flag("cmd"), "alt": flag("alt")});
-                    if let Some(ctrl) = s.get("ctrl") {
-                        params["ctrl"] = ctrl.clone();
-                    }
-                    if let Some(pressed) = s.get("pressed") {
-                        params["pressed"] = pressed.clone();
-                    }
-                    self.call("ui.key", params)
+        let res = if let Some(params) = s.get("panel_fixture") {
+            self.call("ui.panel_fixture", params.clone())
+        } else if let Some(id) = s.get("start").and_then(Value::as_str) {
+            self.call("ui.start", json!({ "command": id }))
+        } else if let Some(k) = s.get("key").and_then(Value::as_str) {
+            {
+                let mut params = json!({"key": k, "shift": flag("shift"), "cmd": flag("cmd"), "alt": flag("alt")});
+                if let Some(ctrl) = s.get("ctrl") {
+                    params["ctrl"] = ctrl.clone();
                 }
-            } else if let Some(n) = s.get("frames").and_then(Value::as_u64) {
-                if n > 600 {
-                    return Err("frames must be at most 600".into());
+                if let Some(pressed) = s.get("pressed") {
+                    params["pressed"] = pressed.clone();
                 }
-                self.frames(n as usize);
-                return Ok(());
-            } else if let Some(t) = s.get("text").and_then(Value::as_str) {
-                self.call("ui.text", json!({ "text": t }))
-            } else if let Some(at) = s.get("click") {
-                let [x, y] = self.at(at)?;
-                // Hover first, as a hand does.
-                self.call("ui.move", json!({"x": x, "y": y}));
-                let mut p = json!({"x": x, "y": y, "double": flag("double"), "shift": flag("shift"), "ctrl": flag("ctrl"), "alt": flag("alt")});
-                if let Some(b) = s.get("button") {
-                    p["button"] = b.clone();
+                self.call("ui.key", params)
+            }
+        } else if let Some(n) = s.get("frames").and_then(Value::as_u64) {
+            if n > 600 {
+                return Err("frames must be at most 600".into());
+            }
+            self.frames(n as usize);
+            return Ok(());
+        } else if let Some(t) = s.get("text").and_then(Value::as_str) {
+            self.call("ui.text", json!({ "text": t }))
+        } else if let Some(at) = s.get("click") {
+            let [x, y] = self.at(at)?;
+            // Hover first, as a hand does.
+            self.call("ui.move", json!({"x": x, "y": y}));
+            let mut p = json!({"x": x, "y": y, "double": flag("double"), "shift": flag("shift"), "ctrl": flag("ctrl"), "alt": flag("alt")});
+            if let Some(b) = s.get("button") {
+                p["button"] = b.clone();
+            }
+            self.call("ui.click", p)
+        } else if let Some(text) = s.get("widget").and_then(Value::as_str) {
+            // A dialog field, choice or button, found by its text.
+            let near = s.get("near").and_then(Value::as_str);
+            let [x, y] = self.reveal_widget(text, near)?;
+            self.call("ui.move", json!({"x": x, "y": y}));
+            let [x, y] = self.reveal_widget(text, near)?;
+            self.call("ui.click", json!({"x": x, "y": y}))
+        } else if let Some(at) = s.get("hold") {
+            // Press and hold still (Select Other): `frames` with the button down (default 40,
+            // about 0.67 s), then let go.
+            let [x, y] = self.at(at)?;
+            self.call("ui.move", json!({"x": x, "y": y}));
+            let frames = s.get("frames").and_then(Value::as_u64).unwrap_or(40);
+            self.call(
+                "ui.drag",
+                json!({"x0": x, "y0": y, "x1": x, "y1": y, "steps": 1, "hold": frames, "shift": flag("shift"), "ctrl": flag("ctrl")}),
+            )
+        } else if let Some(at) = s.get("move") {
+            let [x, y] = self.at(at)?;
+            self.call("ui.move", json!({"x": x, "y": y,"shift":flag("shift"),"alt":flag("alt"),"ctrl":flag("ctrl"),"cmd":flag("cmd")}))
+        } else if let Some(d) = s.get("drag") {
+            let ([x0, y0], [x1, y1], via) = self.drag_points(d)?;
+            let steps = s.get("steps").cloned().unwrap_or(json!(8));
+            let mut p =
+                json!({"x0": x0, "y0": y0, "x1": x1, "y1": y1, "steps": steps, "shift": flag("shift"), "ctrl": flag("ctrl"), "alt": flag("alt")});
+            p["via"] = Value::Array(via);
+            self.call("ui.drag", p)
+        } else if let Some(m) = s.get("queued").and_then(Value::as_str) {
+            let (v, frames) = self.call_queued(m, s.get("params").cloned().unwrap_or(json!({})));
+            let min = s.get("min_frames").and_then(Value::as_u64).unwrap_or(0);
+            if (frames as u64) < min {
+                return Err(format!("{m} was answered after {frames} frames: the agent cursor did not act it out ({min})"));
+            }
+            if let Some(max) = s.get("max_frames").and_then(Value::as_u64)
+                && frames as u64 > max
+            {
+                return Err(format!("{m} was answered after {frames} frames, more than {max}"));
+            }
+            v
+        } else if let Some(f) = s.get("script").and_then(Value::as_str) {
+            // A command script (`{"commands": [{command, params}]}`, path from the repository
+            // root) run through the engine, as `solidcraft-cli run` does.
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(f);
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("{f}: {e}"))?;
+            let v: Value = serde_json::from_str(&text).map_err(|e| format!("{f}: {e}"))?;
+            for (i, c) in v["commands"].as_array().into_iter().flatten().enumerate() {
+                let r = self.call("engine.execute", json!({"command": c["command"], "params": c.get("params").cloned().unwrap_or(json!({}))}));
+                if r["ok"] != true {
+                    return Err(format!("{f}: step {} ({}): {}", i + 1, c["command"], r["error"]));
                 }
-                self.call("ui.click", p)
-            } else if let Some(text) = s.get("widget").and_then(Value::as_str) {
-                // A dialog field, choice or button, found by its text.
-                let near = s.get("near").and_then(Value::as_str);
-                let [x, y] = self.reveal_widget(text, near)?;
-                self.call("ui.move", json!({"x": x, "y": y}));
-                let [x, y] = self.reveal_widget(text, near)?;
-                self.call("ui.click", json!({"x": x, "y": y}))
-            } else if let Some(at) = s.get("hold") {
-                // Press and hold still (Select Other): `frames` with the button down (default 40,
-                // about 0.67 s), then let go.
-                let [x, y] = self.at(at)?;
-                self.call("ui.move", json!({"x": x, "y": y}));
-                let frames = s.get("frames").and_then(Value::as_u64).unwrap_or(40);
-                self.call(
-                    "ui.drag",
-                    json!({"x0": x, "y0": y, "x1": x, "y1": y, "steps": 1, "hold": frames, "shift": flag("shift"), "ctrl": flag("ctrl")}),
-                )
-            } else if let Some(at) = s.get("move") {
-                let [x, y] = self.at(at)?;
-                self.call("ui.move", json!({"x": x, "y": y,"shift":flag("shift"),"alt":flag("alt"),"ctrl":flag("ctrl"),"cmd":flag("cmd")}))
-            } else if let Some(d) = s.get("drag") {
-                let ([x0, y0], [x1, y1], via) = self.drag_points(d)?;
-                let steps = s.get("steps").cloned().unwrap_or(json!(8));
-                let mut p =
-                    json!({"x0": x0, "y0": y0, "x1": x1, "y1": y1, "steps": steps, "shift": flag("shift"), "ctrl": flag("ctrl"), "alt": flag("alt")});
-                p["via"] = Value::Array(via);
-                self.call("ui.drag", p)
-            } else if let Some(m) = s.get("queued").and_then(Value::as_str) {
-                let (v, frames) = self.call_queued(m, s.get("params").cloned().unwrap_or(json!({})));
-                let min = s.get("min_frames").and_then(Value::as_u64).unwrap_or(0);
-                if (frames as u64) < min {
-                    return Err(format!("{m} was answered after {frames} frames: the agent cursor did not act it out ({min})"));
+            }
+            self.frames(2);
+            return Ok(());
+        } else if let Some(m) = s.get("call").and_then(Value::as_str) {
+            // "$DIR" in a string parameter is the scenario's folder.
+            let params = with_dir(s.get("params").cloned().unwrap_or(json!({})), &self.dir.to_string_lossy());
+            self.call(m, params)
+        } else if s.get("note").is_some() || s.get("pending").is_some() {
+            return Ok(());
+        } else if let Some(name) = s.get("shot").and_then(Value::as_str) {
+            // With SOLIDCRAFT_SCENARIO_SHOTS set: a render of the model as the camera sees it.
+            if let Ok(dir) = solidcraft_engine::geom::env::var("SCENARIO_SHOTS").ok_or(()) {
+                // Drawn on the GPU: the headless device, as the CLI draws.
+                #[cfg(not(target_arch = "wasm32"))]
+                if solidcraft_engine::capture::installed().is_none() {
+                    solidcraft_engine::capture::install(std::sync::Arc::new(|scene, cam, w, h| {
+                        let (rgba, renderer) = solidcraft_gpu::env::headless_rgba(scene, cam, w, h)?;
+                        Ok(solidcraft_engine::capture::Picture { rgba, renderer })
+                    }));
                 }
-                if let Some(max) = s.get("max_frames").and_then(Value::as_u64)
-                    && frames as u64 > max
-                {
-                    return Err(format!("{m} was answered after {frames} frames, more than {max}"));
+                let path = std::path::Path::new(&dir).join(format!("{name}.png"));
+                let r = self.call("ui.render", json!({"path": path.to_string_lossy(), "width": 1000, "height": 700}));
+                if r["ok"] != true {
+                    return Err(format!("shot {name}: {}", r["error"]));
                 }
-                v
-            } else if let Some(f) = s.get("script").and_then(Value::as_str) {
-                // A command script (`{"commands": [{command, params}]}`, path from the repository
-                // root) run through the engine, as `solidcraft-cli run` does.
-                let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(f);
-                let text = std::fs::read_to_string(&path).map_err(|e| format!("{f}: {e}"))?;
-                let v: Value = serde_json::from_str(&text).map_err(|e| format!("{f}: {e}"))?;
-                for (i, c) in v["commands"].as_array().into_iter().flatten().enumerate() {
-                    let r = self.call("engine.execute", json!({"command": c["command"], "params": c.get("params").cloned().unwrap_or(json!({}))}));
-                    if r["ok"] != true {
-                        return Err(format!("{f}: step {} ({}): {}", i + 1, c["command"], r["error"]));
-                    }
-                }
-                self.frames(2);
-                return Ok(());
-            } else if let Some(m) = s.get("call").and_then(Value::as_str) {
-                // "$DIR" in a string parameter is the scenario's folder.
-                let params = with_dir(s.get("params").cloned().unwrap_or(json!({})), &self.dir.to_string_lossy());
-                self.call(m, params)
-            } else if s.get("note").is_some() || s.get("pending").is_some() {
-                return Ok(());
-            } else if let Some(name) = s.get("shot").and_then(Value::as_str) {
-                // With SOLIDCRAFT_SCENARIO_SHOTS set: a render of the model as the camera sees it.
-                if let Ok(dir) = solidcraft_engine::geom::env::var("SCENARIO_SHOTS").ok_or(()) {
-                    // Drawn on the GPU: the headless device, as the CLI draws.
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if solidcraft_engine::capture::installed().is_none() {
-                        solidcraft_engine::capture::install(std::sync::Arc::new(|scene, cam, w, h| {
-                            let (rgba, renderer) = solidcraft_gpu::env::headless_rgba(scene, cam, w, h)?;
-                            Ok(solidcraft_engine::capture::Picture { rgba, renderer })
-                        }));
-                    }
-                    let path = std::path::Path::new(&dir).join(format!("{name}.png"));
-                    let r = self.call("ui.render", json!({"path": path.to_string_lossy(), "width": 1000, "height": 700}));
-                    if r["ok"] != true {
-                        return Err(format!("shot {name}: {}", r["error"]));
-                    }
-                }
-                return Ok(());
-            } else if let Some(c) = s.get("camera") {
-                // Put the camera at an orbit: {"yaw": rad, "pitch": rad}.
-                if let Some(y) = c.get("yaw").and_then(Value::as_f64) {
-                    self.app.cam.yaw = y;
-                }
-                if let Some(p) = c.get("pitch").and_then(Value::as_f64) {
-                    self.app.cam.pitch = p;
-                }
-                self.app.cam_anim = None;
-                self.frames(2);
-                // Where `camera.panned` and `camera.zoomed` checks measure from.
-                self.cam_mark = Some(self.app.cam);
-                return Ok(());
-            } else if let Some(v) = s.get("view_anim").and_then(Value::as_str) {
-                return self.view_anim(v, s.get("max_deg").and_then(Value::as_f64).unwrap_or(10.0));
-            } else if s.get("autosave").is_some() {
-                self.start_autosave();
-                return Ok(());
-            } else if let Some(how) = s.get("restart").and_then(Value::as_str) {
-                // "crash": the app dies (its autosave lock goes with it, the entry stays);
-                // "close": it closes normally. Then a new app starts on the same folders.
-                if how == "crash" {
-                    // The work so far is autosaved before the crash: the write runs on a worker
-                    // thread, which a loaded machine had not finished (#10690). The autosave's
-                    // own ticks write it; a bounded wait, so an autosave that stopped writing
-                    // still fails the recovery that follows.
-                    for _ in 0..600 {
-                        let caught_up = self.app.autosave.as_ref().and_then(|a| a.active.as_ref()).is_none_or(|a| a.caught_up(&self.app.session));
-                        if caught_up {
-                            break;
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(5));
-                        self.frames(1);
-                    }
-                }
-                let mut old = std::mem::replace(&mut *self.app, SolveApp::new(Session::default(), Services::default()));
-                if how == "close" {
-                    crate::recovery_ui::close(&mut old);
-                    // The desktop saves its settings on close and loads them on the next start.
-                    let prefs = old.prefs();
-                    self.app.load_prefs(&prefs);
-                }
-                drop(old);
-                self.ctx = egui::Context::default();
-                crate::fonts::setup_bundled_fonts(&self.ctx);
-                self.ctx.enable_accesskit();
-                self.install();
-                self.start_autosave();
-                self.frames(3);
-                return Ok(());
-            } else if let Some(f) = s.get("make_image").and_then(Value::as_str) {
-                // A picture to insert (a 200 x 100 checkerboard PNG in the scenario's folder).
-                let img = image::RgbImage::from_fn(200, 100, |x, y| {
-                    if (x / 20 + y / 20) % 2 == 0 { image::Rgb([230, 230, 230]) } else { image::Rgb([60, 90, 160]) }
-                });
-                img.save(self.dir.join(f)).map_err(|e| format!("make_image: {e}"))?;
-                return Ok(());
-            } else if let Some(f) = s.get("choose_file").and_then(Value::as_str) {
-                *self.next_file.borrow_mut() = Some(self.dir.join(f).to_string_lossy().into_owned());
-                return Ok(());
-            } else if let Some(m) = s.get("print").and_then(Value::as_str) {
-                let r = self.call(m, s.get("params").cloned().unwrap_or(json!({})));
-                eprintln!("print {m}: {r}");
-                return Ok(());
-            } else if s.get("debug").is_some() {
-                let ui = self.call("ui.inspect", json!({}));
-                let sel = self.call("ui.selection", json!({}));
-                eprintln!(
-                    "debug: dialog {} tool {} hover {}\nselection {}\nstatus {:?}",
-                    ui["result"]["dialog"], ui["result"]["tool"], ui["result"]["hover"], sel["result"]["selection"], self.app.status
-                );
-                if s["debug"] == json!("widgets") {
-                    let texts: Vec<String> = self
-                        .output
-                        .accesskit_update
-                        .iter()
-                        .flat_map(|t| t.nodes.iter())
-                        .filter_map(|(_, n)| {
-                            let at = n.bounds().map(|b| format!(" @{:.0},{:.0}", (b.x0 + b.x1) / 2.0, (b.y0 + b.y1) / 2.0)).unwrap_or_default();
-                            n.label().or(n.value()).map(|l| format!("{:?} {l}{at}", n.role()))
-                        })
-                        .collect();
-                    eprintln!("widgets: {texts:?}");
-                }
-                if s["debug"] == json!("handles") {
-                    let names: Vec<String> = handles("").iter().map(|(n, p)| format!("{n} @{:.0},{:.0}", p.x, p.y)).collect();
-                    eprintln!("handles: {names:?}");
-                }
-                return Ok(());
-            } else if let Some(e) = s.get("until") {
-                // Background work (a sample being built, a preview): frames until the checks pass.
-                let mut last = String::new();
+            }
+            return Ok(());
+        } else if let Some(c) = s.get("camera") {
+            // Put the camera at an orbit: {"yaw": rad, "pitch": rad}.
+            if let Some(y) = c.get("yaw").and_then(Value::as_f64) {
+                self.app.cam.yaw = y;
+            }
+            if let Some(p) = c.get("pitch").and_then(Value::as_f64) {
+                self.app.cam.pitch = p;
+            }
+            self.app.cam_anim = None;
+            self.frames(2);
+            // Where `camera.panned` and `camera.zoomed` checks measure from.
+            self.cam_mark = Some(self.app.cam);
+            return Ok(());
+        } else if let Some(v) = s.get("view_anim").and_then(Value::as_str) {
+            return self.view_anim(v, s.get("max_deg").and_then(Value::as_f64).unwrap_or(10.0));
+        } else if s.get("autosave").is_some() {
+            self.start_autosave();
+            return Ok(());
+        } else if let Some(how) = s.get("restart").and_then(Value::as_str) {
+            // "crash": the app dies (its autosave lock goes with it, the entry stays);
+            // "close": it closes normally. Then a new app starts on the same folders.
+            if how == "crash" {
+                // The work so far is autosaved before the crash: the write runs on a worker
+                // thread, which a loaded machine had not finished (#10690). The autosave's
+                // own ticks write it; a bounded wait, so an autosave that stopped writing
+                // still fails the recovery that follows.
                 for _ in 0..600 {
-                    match check(self, e) {
-                        Ok(()) => return Ok(()),
-                        Err(m) => last = m,
+                    let caught_up = self.app.autosave.as_ref().and_then(|a| a.active.as_ref()).is_none_or(|a| a.caught_up(&self.app.session));
+                    if caught_up {
+                        break;
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                    self.frames(2);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    self.frames(1);
                 }
-                return Err(format!("timed out: {last}"));
-            } else if let Some(e) = s.get("expect") {
-                return check(self, e);
-            } else {
-                return Err(format!("unknown step {s}"));
-            };
+            }
+            let mut old = std::mem::replace(&mut *self.app, SolveApp::new(Session::default(), Services::default()));
+            if how == "close" {
+                crate::recovery_ui::close(&mut old);
+                // The desktop saves its settings on close and loads them on the next start.
+                let prefs = old.prefs();
+                self.app.load_prefs(&prefs);
+            }
+            drop(old);
+            self.ctx = egui::Context::default();
+            crate::fonts::setup_bundled_fonts(&self.ctx);
+            self.ctx.enable_accesskit();
+            self.install();
+            self.start_autosave();
+            self.frames(3);
+            return Ok(());
+        } else if let Some(f) = s.get("make_image").and_then(Value::as_str) {
+            // A picture to insert (a 200 x 100 checkerboard PNG in the scenario's folder).
+            // `"square": true`: a 64 x 64 light ground with a dark 20 x 20 square in the middle.
+            let img =
+                if s.get("square").and_then(Value::as_bool).unwrap_or(false) {
+                    image::RgbImage::from_fn(64, 64, |x, y| {
+                        if (22..42).contains(&x) && (22..42).contains(&y) { image::Rgb([20, 20, 20]) } else { image::Rgb([235, 235, 230]) }
+                    })
+                } else {
+                    image::RgbImage::from_fn(200, 100, |x, y| {
+                        if (x / 20 + y / 20) % 2 == 0 { image::Rgb([230, 230, 230]) } else { image::Rgb([60, 90, 160]) }
+                    })
+                };
+            img.save(self.dir.join(f)).map_err(|e| format!("make_image: {e}"))?;
+            return Ok(());
+        } else if let Some(f) = s.get("choose_file").and_then(Value::as_str) {
+            *self.next_file.borrow_mut() = Some(self.dir.join(f).to_string_lossy().into_owned());
+            return Ok(());
+        } else if let Some(m) = s.get("print").and_then(Value::as_str) {
+            let r = self.call(m, s.get("params").cloned().unwrap_or(json!({})));
+            eprintln!("print {m}: {r}");
+            return Ok(());
+        } else if s.get("debug").is_some() {
+            let ui = self.call("ui.inspect", json!({}));
+            let sel = self.call("ui.selection", json!({}));
+            eprintln!(
+                "debug: dialog {} tool {} hover {}\nselection {}\nstatus {:?}",
+                ui["result"]["dialog"], ui["result"]["tool"], ui["result"]["hover"], sel["result"]["selection"], self.app.status
+            );
+            if s["debug"] == json!("widgets") {
+                let texts: Vec<String> = self
+                    .output
+                    .accesskit_update
+                    .iter()
+                    .flat_map(|t| t.nodes.iter())
+                    .filter_map(|(_, n)| {
+                        let at = n.bounds().map(|b| format!(" @{:.0},{:.0}", (b.x0 + b.x1) / 2.0, (b.y0 + b.y1) / 2.0)).unwrap_or_default();
+                        n.label().or(n.value()).map(|l| format!("{:?} {l}{at}", n.role()))
+                    })
+                    .collect();
+                eprintln!("widgets: {texts:?}");
+            }
+            if s["debug"] == json!("handles") {
+                let names: Vec<String> = handles("").iter().map(|(n, p)| format!("{n} @{:.0},{:.0}", p.x, p.y)).collect();
+                eprintln!("handles: {names:?}");
+            }
+            return Ok(());
+        } else if let Some(e) = s.get("until") {
+            // Background work (a sample being built, a preview): frames until the checks pass.
+            let mut last = String::new();
+            for _ in 0..600 {
+                match check(self, e) {
+                    Ok(()) => return Ok(()),
+                    Err(m) => last = m,
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                self.frames(2);
+            }
+            return Err(format!("timed out: {last}"));
+        } else if let Some(e) = s.get("expect") {
+            return check(self, e);
+        } else {
+            return Err(format!("unknown step {s}"));
+        };
         let failed = res["ok"] != json!(true);
         if failed != flag("fail") {
             return Err(format!("{s}: {res}"));
+        }
+        // `result`: what the answer must hold, by dotted path ("joints.mitred", "designs.0.mass_g").
+        for (path, want) in s.get("result").and_then(Value::as_object).into_iter().flatten() {
+            let got = path.split('.').fold(&res["result"], |at, k| match k.parse::<usize>() {
+                Ok(i) if at.is_array() => &at[i],
+                _ => &at[k],
+            });
+            let ok = match (got.as_f64(), want) {
+                (Some(g), Value::Number(w)) => (g - w.as_f64().unwrap_or(f64::NAN)).abs() <= 1e-6 * w.as_f64().unwrap_or(0.0).abs().max(1.0),
+                (Some(g), Value::Array(a)) if a.len() == 2 && a.iter().all(Value::is_number) => approx(g, want, path).is_ok(),
+                _ => got == want,
+            };
+            if !ok {
+                return Err(format!("{s}: result {path} is {got}, want {want} (answer {})", res["result"]));
+            }
         }
         Ok(())
     }
@@ -831,7 +868,8 @@ fn approx(got: f64, want: &Value, what: &str) -> Result<(), String> {
 /// open, or a word its kind must contain), `tool` (null or command id), `status` (null, or a
 /// substring of the status line), `sketching` (bool),
 /// `selection` (count), `glyphs` ({constraint id: count}, none overlapping one another or a dimension value), `param` ({name: value}), `sketch_status` (solved|…), `dof`, `query`
-/// ({command, params?, path, value}: a command's result).
+/// ({command, params?, path, value}: a command's result), `widgets` / `no_widgets` (texts some
+/// visible widget's label or value contains, or none does: a dialog's result rows).
 pub fn check(h: &mut Harness, e: &Value) -> Result<(), String> {
     let doc = h.call("document.inspect", json!({"measure": true}))["result"].clone();
     let ui = h.call("ui.inspect", json!({}))["result"].clone();
@@ -1043,6 +1081,16 @@ pub fn check(h: &mut Harness, e: &Value) -> Result<(), String> {
                 };
                 if !ok {
                     return Err(format!("dialog: got {d:?}, want {v}"));
+                }
+            }
+            "widgets" | "no_widgets" => {
+                // Texts shown (or not) by some widget on screen: a dialog's result rows.
+                let texts = h.widget_texts();
+                for want in v.as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    let shown = texts.iter().any(|t| t.contains(want));
+                    if shown != (k == "widgets") {
+                        return Err(format!("widget `{want}` {}: on screen {texts:?}", if shown { "shown" } else { "missing" }));
+                    }
                 }
             }
             "tool" => {

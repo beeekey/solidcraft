@@ -6214,6 +6214,16 @@ name = "solidcraft-3dx-client"
 version = "0.54.0"
 
 [[package]]
+name = "solidcraft-analysis"
+version = "0.54.0"
+dependencies = [
+ "serde",
+ "solidcraft-geom",
+ "solidcraft-kernel-api",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "solidcraft-cadmpeg"
 version = "0.54.0"
 dependencies = [
@@ -6365,6 +6375,7 @@ dependencies = [
  "serde_path_to_error",
  "sha2 0.10.9",
  "solidcore-record",
+ "solidcraft-analysis",
  "solidcraft-color",
  "solidcraft-control",
  "solidcraft-derive",

@@ -37,6 +37,10 @@ pub(super) fn command(kind: &Kind) -> Option<&'static str> {
         Kind::TextMove(_) => Some("sketch.move"),
         Kind::EditParam { .. } => Some("parameters.change"),
         Kind::Measure { .. } => Some("inspect.measure"),
+        Kind::Stress(_) => Some("inspect.stress"),
+        Kind::Thermal(_) => Some("inspect.thermal"),
+        Kind::Flow(_) => Some("inspect.flow"),
+        Kind::Calculator(f) => Some(f.command),
         Kind::Section { .. } => Some("inspect.section"),
         Kind::Rename { .. } => Some("timeline.rename"),
         Kind::RenameGroup { .. } => Some("timeline.rename_group"),
@@ -1876,6 +1880,10 @@ fn additional_rows(app: &mut SolveApp, d: &mut Dialog, ui: &mut egui::Ui) -> boo
         Kind::FramePlate(k) => enter |= crate::dialogs_frame_plate::rows(app, ui, k),
         Kind::CapturePosition(k) => enter |= crate::dialogs_capture::rows(app, ui, k),
         Kind::Assembly(k) => enter |= crate::dialogs_assembly::rows(app, ui, k, &mut d.inputs, &mut d.active),
+        Kind::Stress(f) => enter |= crate::dialogs_stress::rows(app, ui, f, &d.inputs),
+        Kind::Thermal(f) => enter |= crate::dialogs_thermal::rows(app, ui, f, &d.inputs),
+        Kind::Flow(f) => enter |= crate::dialogs_flow::rows(app, ui, f, &d.inputs),
+        Kind::Calculator(f) => enter |= crate::dialogs_calc::rows(app, ui, f, &d.inputs),
         Kind::Measure { result, show, dual_units, spacing, labels, .. } => {
             let drawn = labels.hovered_axis;
             measure_rows(app, ui, result.as_ref(), show, dual_units, spacing, &mut labels.hovered_axis);
